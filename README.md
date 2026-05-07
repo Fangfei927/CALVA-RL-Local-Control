@@ -7,7 +7,7 @@ Tutorial materials for reinforcement learning control of gravitational-wave dete
 ## Contents
 
 - `tutorial_train_rl_controller.py` — main RL training script  
-- `SimulationASC/` — digital twin (Lightsaber ASC)  
+- `SimulationASC/` — digital twin script and wrapped environment
 - `custom_networks/` — policy architectures (Spongebob, Squidward)  
 - `classical/` — classical control examples  
 - `rl_playground.ipynb` — toy RL examples  
