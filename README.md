@@ -54,3 +54,13 @@ jupyter lab rl_playground.ipynb
 
 - The main environment contains the full physics-based simulation.
 - The RL playground is separate to avoid dependency conflicts.
+
+## Citation
+
+If you use this tutorial, please cite it (see `CITATION.cff` or the
+"Cite this repository" button).
+
+Method: J. Buchli, B. Tracey, T. Andric, *et al.*,
+*Improving cosmological reach of a gravitational wave observatory using Deep Loop Shaping*,
+Science **389**, 1012–1015 (2025).
+[doi:10.1126/science.adw1291](https://doi.org/10.1126/science.adw1291)
