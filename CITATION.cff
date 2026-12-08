@@ -1,6 +1,10 @@
 cff-version: 1.2.0
 title: "CERN AI for GW Tutorial — Deep Loop Shaping"
-message: "If you use this material, please cite the Science paper below."
+message: >-
+  If you use this tutorial, please cite it using the metadata below.
+  If you use or refer to the Deep Loop Shaping method itself, please also
+  cite Buchli, Tracey, Andric et al., Science 389, 1012-1015 (2025),
+  doi:10.1126/science.adw1291.
 type: software
 authors:
   - family-names: Andric
@@ -8,77 +12,79 @@ authors:
     orcid: "https://orcid.org/0000-0002-9277-9773"
     affiliation: "Gran Sasso Science Institute (GSSI) & INFN-LNGS"
 repository-code: "https://github.com/TomislavAndric/cern-gw-rl-tutorial"
+url: "https://github.com/TomislavAndric/cern-gw-rl-tutorial"
 license: MIT
-preferred-citation:
-  type: article
-  title: "Improving cosmological reach of a gravitational wave observatory using Deep Loop Shaping"
-  authors:
-    - family-names: Buchli
-      given-names: Jonas
-    - family-names: Tracey
-      given-names: Brendan
-    - family-names: Andric
-      given-names: Tomislav
-    - family-names: Wipf
-      given-names: Christopher
-    - family-names: Chiu
-      given-names: "Yu Him Justin"
-    - family-names: Lochbrunner
-      given-names: Matthias
-    - family-names: Donner
-      given-names: Craig
-    - family-names: Adhikari
-      given-names: "Rana X."
-    - family-names: Harms
-      given-names: Jan
-    - family-names: Barr
-      given-names: Iain
-    - family-names: Hafner
-      given-names: Roland
-    - family-names: Huber
-      given-names: Andrea
-    - family-names: Abdolmaleki
-      given-names: Abbas
-    - family-names: Beattie
-      given-names: Charlie
-    - family-names: Betzwieser
-      given-names: Joseph
-    - family-names: Cabi
-      given-names: Serkan
-    - family-names: Degrave
-      given-names: Jonas
-    - family-names: Dong
-      given-names: Yuzhu
-    - family-names: Fritz
-      given-names: Leslie
-    - family-names: Gupta
-      given-names: Anchal
-    - family-names: Groth
-      given-names: Oliver
-    - family-names: Huang
-      given-names: Sandy
-    - family-names: Norman
-      given-names: Tamara
-    - family-names: Openshaw
-      given-names: Hannah
-    - family-names: Rollins
-      given-names: Jameson
-    - family-names: Thornton
-      given-names: Greg
-    - family-names: "van den Driessche"
-      given-names: George
-    - family-names: Wulfmeier
-      given-names: Markus
-    - family-names: Kohli
-      given-names: Pushmeet
-    - family-names: Riedmiller
-      given-names: Martin
-    - name: "The LIGO Instrument Team"
-  journal: "Science"
-  volume: 389
-  issue: 6764
-  start: 1012
-  end: 1015
-  year: 2025
-  doi: "10.1126/science.adw1291"
-  url: "https://www.science.org/doi/abs/10.1126/science.adw1291"
+version: "1.0.0"
+date-released: "2026-05-07"
+references:
+  - type: article
+    title: "Improving cosmological reach of a gravitational wave observatory using Deep Loop Shaping"
+    authors:
+      - family-names: Buchli
+        given-names: Jonas
+      - family-names: Tracey
+        given-names: Brendan
+      - family-names: Andric
+        given-names: Tomislav
+      - family-names: Wipf
+        given-names: Christopher
+      - family-names: Chiu
+        given-names: "Yu Him Justin"
+      - family-names: Lochbrunner
+        given-names: Matthias
+      - family-names: Donner
+        given-names: Craig
+      - family-names: Adhikari
+        given-names: "Rana X."
+      - family-names: Harms
+        given-names: Jan
+      - family-names: Barr
+        given-names: Iain
+      - family-names: Hafner
+        given-names: Roland
+      - family-names: Huber
+        given-names: Andrea
+      - family-names: Abdolmaleki
+        given-names: Abbas
+      - family-names: Beattie
+        given-names: Charlie
+      - family-names: Betzwieser
+        given-names: Joseph
+      - family-names: Cabi
+        given-names: Serkan
+      - family-names: Degrave
+        given-names: Jonas
+      - family-names: Dong
+        given-names: Yuzhu
+      - family-names: Fritz
+        given-names: Leslie
+      - family-names: Gupta
+        given-names: Anchal
+      - family-names: Groth
+        given-names: Oliver
+      - family-names: Huang
+        given-names: Sandy
+      - family-names: Norman
+        given-names: Tamara
+      - family-names: Openshaw
+        given-names: Hannah
+      - family-names: Rollins
+        given-names: Jameson
+      - family-names: Thornton
+        given-names: Greg
+      - family-names: "van den Driessche"
+        given-names: George
+      - family-names: Wulfmeier
+        given-names: Markus
+      - family-names: Kohli
+        given-names: Pushmeet
+      - family-names: Riedmiller
+        given-names: Martin
+      - name: "The LIGO Instrument Team"
+    journal: "Science"
+    volume: 389
+    issue: 6764
+    start: 1012
+    end: 1015
+    year: 2025
+    doi: "10.1126/science.adw1291"
