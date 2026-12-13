@@ -2,6 +2,8 @@
 
 Adapting the Lightsaber simulator for CALVA mirror local control and reinforcement learning.
 
+The CALVA mirror is a 50.8 mm-diameter fused-silica optic mounted in a holder suspended by tungsten wires. Four coil–magnet actuators control its yaw, pitch and longitudinal motion.
+
 ## Workflow
 
 - Adapt the plant model to the measured CALVA yaw transfer function.
