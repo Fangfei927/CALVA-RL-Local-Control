@@ -77,7 +77,7 @@ def main(argv):
 
     # closed-loop simulation
     if sim_closed_loop:
-        closed_loop_run(asc_plant, asc_sensors, asc_controller, postprocessing, data, plot_dir, reference_data_file)
+        closed_loop_run(asc_plant, asc_sensors, asc_controller, postprocessing, data, plot_dir)
 
 
 if __name__ == '__main__':

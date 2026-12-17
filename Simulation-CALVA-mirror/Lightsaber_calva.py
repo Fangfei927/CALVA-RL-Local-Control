@@ -53,53 +53,6 @@ def plot_psd(timeseries, T_fft, fs, ylabel='Spectrum [Hz$^{-1/2}$]', filename=No
     plt.savefig(filename, dpi=300)
     plt.close()
 
-def plot_hoft(h_noise, T_fft, fs, reference_data_file, label, filename=None):
-    
-    n_fft = T_fft*fs
-    window = signal.kaiser(n_fft, beta=35)  # note that beta>35 does not give you more sidelobe suppression
-
-    dn = pd.read_csv(reference_data_file,
-                     names=['ff', 'susT', 'coatT', 'quantum', 'aplus'], delimiter=' ', skipinitialspace=True)
-    ff = np.array(dn[['ff']].values.flatten())
-    aplus = np.array(dn[['aplus']].values.flatten())
-
-    plt.figure()
-    for i in range(len(h_noise[0, :])):
-        ff_data, psd = signal.welch(h_noise[:, i], fs=fs, window=window, nperseg=n_fft, noverlap=n_fft//2)
-        plt.loglog(ff_data, np.sqrt(psd), label=label[i])
-    
-    
-    plt.loglog(ff, aplus, label='AdV LIGO +')
-    plt.xlim(1, 100)
-    plt.ylim(1e-25, 3e-22)
-    plt.xlabel('Frequency [Hz]')
-    plt.ylabel('Strain noise [Hz$^{-1/2}$]')
-    plt.legend()
-    plt.grid(True, which='both')
-    plt.tight_layout()
-    plt.savefig(filename, dpi=300)
-    plt.close()
-
-def plot_diff_disp_noise(deltaL, T_fft, fs, label, filename=None):
-
-    n_fft = T_fft*fs
-    window = signal.kaiser(n_fft, beta=35)  # note that beta>35 does not give you more sidelobe suppression
-
-    plt.figure()
-    for i in range(len(deltaL[0, :])):
-        ff_data, psd = signal.welch(deltaL[:, i], fs=fs, window=window, nperseg=n_fft, noverlap=n_fft//2)
-        plt.loglog(ff_data, np.sqrt(psd), label=label[i])
-
-    plt.xlim(10, 100)
-    plt.ylim(1e-21, 4e-17)
-    plt.xlabel('Frequency [Hz]')
-    plt.ylabel('Differential displacement noise [mHz$^{-1/2}$]')
-    plt.legend()
-    plt.grid(True, which='both')
-    plt.tight_layout()
-    plt.savefig(filename, dpi=300)
-    plt.close()
-
 def sos_freq_resp(sos_sys, fs, filename=None):
     w, h = signal.sosfreqz(sos_sys, worN = 100000, fs = fs)
     plt.figure()
@@ -759,7 +712,7 @@ def open_loop_run(asc_plant, asc_sensing, asc_controller, low_pass_filter, data,
     return tstP_t, readout_t, control_t, strain_noise_t
 
 
-def closed_loop_run(asc_plant, asc_sensing, asc_controller, postprocessing, data, plot_dir, reference_data_file):
+def closed_loop_run(asc_plant, asc_sensing, asc_controller, postprocessing, data, plot_dir):
     asc_plant.reset_counters()
 
     N = data['duration_batch']*data['sampling_frequency']
@@ -791,7 +744,6 @@ def closed_loop_run(asc_plant, asc_sensing, asc_controller, postprocessing, data
     L = 3994.5
     R_ITM = 1934
     R_ETM = 2245
-    dL_2_strain = np.sqrt(2.)/L
     g1 = 1 - L / R_ITM
     g2 = 1 - L / R_ETM
     r = 0.5 * (g1 - g2 + np.sqrt((g1 - g2) ** 2 + 4))
@@ -802,19 +754,6 @@ def closed_loop_run(asc_plant, asc_sensing, asc_controller, postprocessing, data
     angles_eigen = np.zeros((N, 2))
     for k in range(N):
         angles_eigen[k, :] = local2eigen @ tstP_t[k, :]
-
-    labels1 = ['ASC noise', 'total noise', 'total whitened noise']
-    strain_noises = np.hstack((asc_noise_t, strain_noise_t, whitened_strain_t))
-
-    # plot detector data as GW strain noise
-    plot_hoft(strain_noises, data['duration_fft'], data['sampling_frequency'],
-                reference_data_file=reference_data_file, label = labels1,
-                filename=os.path.join(plot_dir, f'StrainNoise.png'))
-
-    # plot detector data as displacement noise
-    plot_diff_disp_noise(strain_noises/dL_2_strain, data['duration_fft'], data['sampling_frequency'], label = labels1,
-                filename=os.path.join(plot_dir, f'Diff_disp_noise.png'))
-
 
     # plot of TST pitch motion and output of linear controller
     for col_idx, plot_name in [(0,"ITM"), (1, "ETM")]:
