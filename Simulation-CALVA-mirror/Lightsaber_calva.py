@@ -235,7 +235,7 @@ class Plant:
 
         self.ns = []
         for k in np.arange(4):
-            dn = pd.read_csv(files[k], names=['ff', 'rPSD'], delimiter=' ', skipinitialspace=True)
+            dn = pd.read_csv(files[k], names=['ff', 'rPSD'], sep=r"\s+")
             ff = np.array(dn[['ff']].values.flatten())
             rpsd = np.array(dn[['rPSD']].values.flatten())
 
