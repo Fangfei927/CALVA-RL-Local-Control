@@ -1,4 +1,4 @@
-"""Main simulator runner for LIGO Lightsaber."""
+"""Runner for the CALVA adaptation of Lightsaber."""
 
 import json
 import time
@@ -6,7 +6,15 @@ import time
 from absl import app
 from absl import flags
 import numpy as np
-from Lightsaber import *
+from Lightsaber_calva import (
+    Controller,
+    FilterLP,
+    Plant,
+    Postprocessing,
+    Sensors,
+    closed_loop_run,
+    open_loop_run,
+)
 
 flags.DEFINE_integer('fs', 256, 'Sampling frequency [Hz]')
 flags.DEFINE_integer('T_batch', 1024, 'Duration of time-series of input noises [s]')
@@ -56,7 +64,6 @@ def main(argv):
 
     asc_plant = Plant(physics, data, parameters, plot_dir=None, noise_files=noise_files, reference_data_file=reference_data_file, transfer_files=transfer_files)
     asc_sensors = Sensors(sensing, physics, data)
-    asc_SS_compensation = SS_compensation(data, physics, asc_plant, plot_dir=None)
     asc_controller = Controller(data, physics, plot_dir=plot_dir)
     low_pass_filter = FilterLP(data, low_pass)
     postprocessing = Postprocessing(data)
@@ -66,11 +73,11 @@ def main(argv):
 
     # open-loop simulation
     if sim_open_loop:
-        open_loop_run(asc_plant, asc_sensors, asc_SS_compensation, asc_controller, low_pass_filter, data, plot_dir)
+        open_loop_run(asc_plant, asc_sensors, asc_controller, low_pass_filter, data, plot_dir)
 
     # closed-loop simulation
     if sim_closed_loop:
-        closed_loop_run(asc_plant, asc_sensors, asc_SS_compensation, asc_controller, postprocessing, data, plot_dir, reference_data_file)
+        closed_loop_run(asc_plant, asc_sensors, asc_controller, postprocessing, data, plot_dir, reference_data_file)
 
 
 if __name__ == '__main__':

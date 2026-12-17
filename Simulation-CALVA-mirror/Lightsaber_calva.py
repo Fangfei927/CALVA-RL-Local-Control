@@ -4,7 +4,7 @@ Produced by Tomislav Andric and Jan Harms
 
 Collaborators Rana Adhikari and Hang Yu from Caltech provided all the insight and data for the ASC modeling.
 
-version 11.0 (18-March-2022) time dependent plant with Sidles-Sigg compensation.
+version 11.0 (18-March-2022) time dependent plant with optical torque.
 Lightsaber implements pitch dynamics with noise inputs from ISI-L and TOP NL/NP from damping OSEMs. The dynamics
 include a power-dependent Sidles-Sigg torque feedback. Lightsaber simulates the test-mass pitch soft-hard mode readout.
 In lack of a state-space/SOS model for the ISI/TOP input noises, they are produced by Fourier methods in fixed-size
@@ -456,7 +456,7 @@ class Plant:
         return torque_noise
 
 
-    def propagate(self, pum_input_signal=None, SS_comp=None):
+    def propagate(self, pum_input_signal=None):
         self.calculate_cavity_power()
         torque_noise = self.calculate_torque()
 
@@ -473,8 +473,7 @@ class Plant:
                 # add signal from PUM P input torque
                 pitch_ITM_ETM[i] += output[0]
         
-        # subtract signal from SS compensation path
-        self.test_mass_angular_local = pitch_ITM_ETM - SS_comp
+        self.test_mass_angular_local = pitch_ITM_ETM
 
         # strain noise
         asc_noise = self.dL_2_strain*self.deltaL                    # ASC strain noise
@@ -514,77 +513,6 @@ class Sensors:
         read_out[1] += self._rng_state.normal(0, (self.fs/2.)**0.5 * self.n_hard)
 
         return read_out
-
-
-class SS_compensation:
-    
-    def __init__(self, data, physics, asc_plant, plot_dir):
-
-        self.fs = data['sampling_frequency']
-        self.L = physics['L']
-        self.R_ITM = physics['R_ITM']
-        self.R_ETM = physics['R_ETM']
-        self.P_const = 56700
-        self.Pav = 0
-        self.N = 1
-        self.zz, self.pp = asc_plant.set_models(plot_dir)
-        self.initialize_parameters()
-
-    def initialize_parameters(self):
-
-        self.g1 = 1 - self.L / self.R_ITM
-        self.g2 = 1 - self.L / self.R_ETM
-        self.r = 0.5 * (self.g1 - self.g2 + np.sqrt((self.g1 - self.g2) ** 2 + 4))
-        self.eigen2local = np.array([[1, -self.r], [self.r, 1]])
-
-        self.dydth_soft = (self.L / 2) * ((self.g2 + self.g1) + np.sqrt((self.g2 - self.g1) ** 2 + 4)) / (self.g1*self.g2 - 1)
-        self.dydth_hard = (self.L / 2) * ((self.g2 + self.g1) - np.sqrt((self.g2 - self.g1) ** 2 + 4)) / (self.g1*self.g2 - 1)
-
-        self.zz_lp, self.pp_lp, self.kk_lp=signal.ellip(2, 1., 40., 2.*np.pi*17., analog=True, output='zpk')
-        self.kk_lp*=10.**(1./20.)
-
-        self.z_ss = np.hstack([self.zz, self.zz_lp])
-        self.p_ss = np.hstack([self.pp, self.pp_lp])
-
-        self.global_sos_state = np.zeros((2, 4, 2))
-
-    def sample_compensation(self, cavity_power = 0., input_signal=np.array([0., 0.])):
-
-        self.Pav = self.Pav+1/self.N*(cavity_power[0]-self.Pav)
-        if self.N<1000:
-            self.N += 1
-
-        F = (-1)*np.array([1, 1 - self.P_const/self.Pav])     # gain-adjustment factor
-
-        r_s = F[0] * 2 * self.Pav / 299792458. * self.dydth_soft
-        k_s = 2.567652*r_s
-        r_h = F[1] * 2 * self.Pav / 299792458. * self.dydth_hard
-        k_h = 2.567652*r_h
-
-        k_ss_soft = k_s*self.kk_lp
-        k_ss_hard = k_h*self.kk_lp
-
-        zpk_soft = signal.bilinear_zpk(self.z_ss, self.p_ss, k_ss_soft, self.fs)
-        ss_soft_sos = signal.zpk2sos(*zpk_soft)
-
-        zpk_hard = signal.bilinear_zpk(self.z_ss, self.p_ss, k_ss_hard, self.fs)
-        ss_hard_sos = signal.zpk2sos(*zpk_hard)
-
-        ss_global_sos = [ss_soft_sos, ss_hard_sos]
-
-        torque_noise_SS = np.zeros((2, ))
-
-        for i in range(2):
-
-            output, zf = faster_sosfilt(ss_global_sos[i], np.array([input_signal[i]]), zi=self.global_sos_state[i])
-            self.global_sos_state[i] = zf
-
-            torque_noise_SS[i] = output[0]
-
-        return self.eigen2local @ torque_noise_SS
-
-    """def sample_compensation(self, asc_plant, input_signal=np.array([0., 0.])):
-        return np.array([0., 0.])"""
 
 
 class Controller:
@@ -793,7 +721,7 @@ class Postprocessing:
         return output[0]
 
 
-def open_loop_run(asc_plant, asc_sensing, asc_SS_compensation, asc_controller, low_pass_filter, data, plot_dir):
+def open_loop_run(asc_plant, asc_sensing, asc_controller, low_pass_filter, data, plot_dir):
     asc_plant.reset_counters()
 
     N = data['duration_batch']*data['sampling_frequency']
@@ -801,16 +729,14 @@ def open_loop_run(asc_plant, asc_sensing, asc_SS_compensation, asc_controller, l
     tstP_t = np.zeros((N, 2))
     tstBS_t = np.zeros((N, 2))
     readout_t = np.zeros((N, 2))
-    SS_compensation_t = np.zeros((N, 2))    # Sidles-Sigg compensation signal fed back onto test mass
     control_t = np.zeros((N, 2))
     low_passed_t = np.zeros((N, 2))
     cavity_power_t = np.zeros((N, 1))
     asc_noise_t = np.zeros((N, 1))
     strain_noise_t = np.zeros((N, 1))
     for k in tqdm(range(N-1)):
-        tstP_t[k+1, :], tstBS_t[k+1, :], cavity_power_t[k+1, :], asc_noise_t[k+1, :], strain_noise_t[k+1, :], _ = asc_plant.propagate(SS_comp = SS_compensation_t[k, :])
+        tstP_t[k+1, :], tstBS_t[k+1, :], cavity_power_t[k+1, :], asc_noise_t[k+1, :], strain_noise_t[k+1, :], _ = asc_plant.propagate()
         readout_t[k+1, :] = asc_sensing.sample_readout(input_signal_s=tstP_t[k+1, :])
-        SS_compensation_t[k+1, :] = asc_SS_compensation.sample_compensation(cavity_power = cavity_power_t[k+1, :], input_signal=readout_t[k+1, :])
         control_t[k+1, :] = asc_controller.sample_feedback(input_signal=readout_t[k+1, :])
         low_passed_t[k+1, :] = low_pass_filter.sample(control_t[k+1, :])
         if np.all(np.abs(tstP_t[k+1, :]) > 1):
@@ -833,7 +759,7 @@ def open_loop_run(asc_plant, asc_sensing, asc_SS_compensation, asc_controller, l
     return tstP_t, readout_t, control_t, strain_noise_t
 
 
-def closed_loop_run(asc_plant, asc_sensing, asc_SS_compensation, asc_controller, postprocessing, data, plot_dir, reference_data_file):
+def closed_loop_run(asc_plant, asc_sensing, asc_controller, postprocessing, data, plot_dir, reference_data_file):
     asc_plant.reset_counters()
 
     N = data['duration_batch']*data['sampling_frequency']
@@ -841,7 +767,6 @@ def closed_loop_run(asc_plant, asc_sensing, asc_SS_compensation, asc_controller,
     # SIGNALS THAT CAN BE OBSERVED AND USED IN A COST FUNCTION
     strain_noise_t = np.zeros((N, 1))       # Strain noise of the GW detector
     readout_t = np.zeros((N, 2))            # readout signals of soft- and hard-mode sensors
-    SS_compensation_t = np.zeros((N, 2))    # Sidles-Sigg compensation signal fed back onto test mass
     control_t = np.zeros((N, 2))            # angular-control signals fed back onto the two quad suspensions
     cavity_power_t = np.zeros((N, 1))       # light power inside the arm cavity
 
@@ -852,9 +777,8 @@ def closed_loop_run(asc_plant, asc_sensing, asc_SS_compensation, asc_controller,
     whitened_strain_t = np.zeros((N, 1))    # Whitened strain noise of the GW detector, for RL reward process
     torque_noise_t = np.zeros((N, 2))
     for k in tqdm(range(N-1)):
-        tstP_t[k+1, :], tstBS_t[k+1, :], cavity_power_t[k+1, :], asc_noise_t[k+1, :], strain_noise_t[k+1, :], torque_noise_t[k+1, :] = asc_plant.propagate(pum_input_signal=-control_t[k, :], SS_comp = SS_compensation_t[k, :])
+        tstP_t[k+1, :], tstBS_t[k+1, :], cavity_power_t[k+1, :], asc_noise_t[k+1, :], strain_noise_t[k+1, :], torque_noise_t[k+1, :] = asc_plant.propagate(pum_input_signal=-control_t[k, :])
         readout_t[k+1, :] = asc_sensing.sample_readout(input_signal_s=tstP_t[k+1, :])
-        SS_compensation_t[k+1, :] = asc_SS_compensation.sample_compensation(cavity_power = cavity_power_t[k+1, :], input_signal=readout_t[k+1, :])
         control_t[k+1, :] = asc_controller.sample_feedback(input_signal=readout_t[k+1, :])
         whitened_strain_t[k+1, :] = postprocessing.sample(strain_noise = strain_noise_t[k+1, :])
         if np.all(np.abs(tstP_t[k+1, :]) > 1):
@@ -912,7 +836,6 @@ def closed_loop_run(asc_plant, asc_sensing, asc_SS_compensation, asc_controller,
     np.savetxt("whitened_strain_noise.csv", whitened_strain_t, delimiter=' ')
     np.savetxt("cavity_power.csv", cavity_power_t, delimiter=' ')
     np.savetxt("control_ITM_ETM.csv", control_t, delimiter=' ')
-    np.savetxt("SS_compensation.csv", SS_compensation_t, delimiter=' ')
     np.savetxt("BSM_ITM_ETM.csv", tstBS_t, delimiter=' ')
     np.savetxt("ITM_ETM_angle.csv", tstP_t, delimiter=' ')
     np.savetxt("angles_eigen.csv", angles_eigen, delimiter=' ')
