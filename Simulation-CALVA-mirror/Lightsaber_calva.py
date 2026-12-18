@@ -87,9 +87,8 @@ def plot_free_motion_asd(free_motion, frequency, asd, fs, fft_duration, output):
     )
 
 
-def plot_asd_comparison(timeseries, frequency, asd, fs, fft_duration, output, *,
-                        title, measured_label, simulated_label):
-    """Compare the Welch ASD of a time series with a measured ASD."""
+def welch_asd(timeseries, fs, fft_duration):
+    """Estimate the one-sided ASD on the configured Welch frequency grid."""
     segment_samples = fs * fft_duration
     if not 2 <= segment_samples <= len(timeseries):
         raise ValueError("The Welch segment must contain at least two samples and fit inside the batch")
@@ -98,6 +97,13 @@ def plot_asd_comparison(timeseries, frequency, asd, fs, fft_duration, output, *,
         timeseries, fs=fs, window="hann", nperseg=segment_samples,
         noverlap=segment_samples // 2, scaling="density",
     )
+    return welch_frequency, np.sqrt(psd)
+
+
+def plot_asd_comparison(timeseries, frequency, asd, fs, fft_duration, output, *,
+                        title, measured_label, simulated_label):
+    """Compare the Welch ASD of a time series with a measured ASD."""
+    welch_frequency, simulated_asd = welch_asd(timeseries, fs, fft_duration)
     measured = (frequency > 0) & (frequency <= fs / 2)
     if not np.any(measured):
         raise ValueError("The measured ASD has no positive frequency bins below the simulation Nyquist limit")
@@ -105,7 +111,7 @@ def plot_asd_comparison(timeseries, frequency, asd, fs, fft_duration, output, *,
     fig, ax = plt.subplots(figsize=(10, 5.2), layout="constrained")
     ax.loglog(frequency[measured], np.where(asd[measured] > 0, asd[measured], np.nan),
               label=measured_label, color="#273950", linewidth=1.5)
-    ax.loglog(welch_frequency[1:], np.where(psd[1:] > 0, np.sqrt(psd[1:]), np.nan),
+    ax.loglog(welch_frequency[1:], np.where(simulated_asd[1:] > 0, simulated_asd[1:], np.nan),
               label=simulated_label, color="#CB5C23", linewidth=1.1, alpha=0.85)
     ax.set_xlim(frequency[measured][0], fs / 2)
     ax.set_title(title)
@@ -213,12 +219,16 @@ class Sensors:
 class Controller:
     """Steady-state ACL filter flt_LC_M3_ly_Damping_Angles for CALVA yaw."""
 
-    def __init__(self, fs, *, prewarp=True):
+    DEFAULT_REFERENCE_GAIN = 9.5e-6
+
+    def __init__(self, fs, *, prewarp=True, reference_gain=DEFAULT_REFERENCE_GAIN):
         zero_hz = 3.0
         pole_hz = 30.0
         pole_q = 0.7
         self.gain_frequency_hz = 10.0
-        self.reference_gain = 9.5e-6
+        if not np.isfinite(reference_gain) or reference_gain <= 0:
+            raise ValueError("The controller reference gain must be finite and positive")
+        self.reference_gain = reference_gain
         if not np.isfinite(fs) or fs <= 2 * pole_hz:
             raise ValueError("The controller's 30 Hz pole frequency must be below Nyquist")
         self.fs = fs
@@ -249,6 +259,52 @@ class Controller:
 
     def plot_response(self, filename):
         sos_freq_resp(self.sos, self.fs, filename, title="CALVA yaw · ACL damping filter")
+
+
+def run_closed_loop(plant, sensors, controller, free_motion, feedback_sign):
+    """Simulate zero-reference feedback with one sample from sensing to actuation."""
+    if feedback_sign not in (-1, 1) or plant.fs != controller.fs:
+        raise ValueError("Use a feedback sign of +1 or -1 and matching plant and controller sample rates")
+
+    plant_b, plant_a = signal.sos2tf(plant.sos)
+    controller_b, controller_a = signal.sos2tf(controller.sos)
+    open_denominator = np.convolve(plant_a, controller_a)
+    delayed_numerator = np.r_[0.0, np.convolve(plant_b, controller_b)]
+    # Coefficients are in ascending powers of z^-1. u[n] = sign * C(y)[n-1].
+    denominators = {
+        sign: np.polynomial.polynomial.polysub(open_denominator, sign * delayed_numerator)
+        for sign in (1, -1)
+    }
+    pole_radii = {sign: np.max(np.abs(np.roots(a))) for sign, a in denominators.items()}
+    if not pole_radii[feedback_sign] < 1:
+        raise ValueError(f"Unstable feedback sign {feedback_sign:+d}, max |z pole| = {pole_radii[feedback_sign]:.9f}")
+
+    # y = P(u) + d + n, so Y = (D + N) / (1 - sign * z^-1 * P * C).
+    disturbance = sensors.sample_readout(free_motion)
+    error = signal.lfilter(open_denominator, denominators[feedback_sign], disturbance)
+    controller_output = signal.sosfilt(controller.sos, error)
+    coil_command = np.r_[0.0, feedback_sign * controller_output[:-1]]
+    if not (np.isfinite(error).all() and np.isfinite(coil_command).all()):
+        raise ValueError("The closed-loop simulation produced a non-finite signal")
+    return error, coil_command, pole_radii
+
+
+def plot_closed_loop_asds(error, coil_command, fs, fft_duration, output):
+    """Plot the simulated QPD residual and the command applied to the yaw plant."""
+    fig, axes = plt.subplots(2, 1, figsize=(10, 7), sharex=True, layout="constrained")
+    fig.suptitle(f"CALVA yaw closed loop · {fs:g} Hz sampling")
+    for ax, samples, title, unit, color in zip(
+        axes, (error, coil_command), ("QPD error signal", "Yaw coil control output"),
+        (r"V/$\sqrt{\mathrm{Hz}}$", r"command units/$\sqrt{\mathrm{Hz}}$"), ("#096B75", "#CB5C23"),
+    ):
+        frequency, asd = welch_asd(samples, fs, fft_duration)
+        ax.loglog(frequency[1:], asd[1:], color=color, linewidth=1.1)
+        ax.set_title(title, loc="left")
+        ax.set_ylabel(f"ASD [{unit}]")
+        ax.grid(which="major", color="#dce3e9")
+    axes[-1].set_xlabel("Frequency [Hz]")
+    fig.savefig(output, dpi=220)
+    plt.close(fig)
 
 
 def transfer_function(sos_sys, T, fs, T_fft=64, ylabel='Transfer function', filename=None):
