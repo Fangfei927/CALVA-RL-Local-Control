@@ -1,4 +1,4 @@
-"""Noise synthesis, spectral diagnostics, and filters for CALVA yaw.
+"""Mechanical plant, noise synthesis, and spectral diagnostics for CALVA yaw.
 
 Adapted from Lightsaber by Tomislav Andric and Jan Harms, with contributions
 from Rana Adhikari and Hang Yu.
@@ -98,26 +98,82 @@ def plot_free_motion_asd(free_motion, frequency, asd, fs, fft_duration, output):
     plt.close(fig)
 
 
-def sos_freq_resp(sos_sys, fs, filename=None):
-    w, h = signal.sosfreqz(sos_sys, worN = 100000, fs = fs)
-    plt.figure()
-    plt.subplot(2, 1, 1)
-    plt.semilogx(w, 20*np.log10(np.abs(h)), alpha=0.8)
-    plt.xlabel('Frequency [Hz]')
-    plt.ylabel('tf, mag [dB]')
-    plt.xlim(0.1, 100)
-    plt.grid(True, which='both')
-    plt.subplot(2, 1, 2)
-    plt.semilogx(w[1:46000], np.unwrap(np.angle(h[1:46000], deg=True), discont=179), alpha=0.8)
-    plt.xlabel('Frequency [Hz]')
-    plt.ylabel('tf, phase [deg]')
-    plt.xlim(0.1, 100)
-    plt.grid(True, which='both')
-    plt.tight_layout()
-    #plt.subplots_adjust(hspace=0)
-    #plt.show()
-    plt.savefig(filename, dpi=300)
-    plt.close()
+def sos_freq_resp(sos_sys, fs, filename=None, *, measured=None, frequency_range=(0.1, 100)):
+    """Plot an SOS response and optionally overlay (Hz, linear magnitude, phase in radians)."""
+    lower, upper = frequency_range
+    upper = min(upper, np.nextafter(fs / 2, 0))
+    if not 0 < lower < upper:
+        raise ValueError("The frequency range must overlap positive frequencies below Nyquist")
+
+    w, h = signal.sosfreqz(sos_sys, worN=np.geomspace(lower, upper, 4096), fs=fs)
+    fig, (mag_ax, phase_ax) = plt.subplots(2, 1, figsize=(9, 6), sharex=True, layout="constrained")
+    if measured is not None:
+        frequency, magnitude, phase = measured
+        keep = (frequency >= lower) & (frequency <= upper) & (magnitude > 0)
+        mag_ax.scatter(frequency[keep], 20 * np.log10(magnitude[keep]), s=7,
+                       color="#657186", alpha=0.45, label="VPM measurement")
+        phase_ax.scatter(frequency[keep], np.rad2deg(phase[keep]), s=7,
+                         color="#657186", alpha=0.45)
+
+    mag_ax.semilogx(w, 20 * np.log10(np.abs(h)), color="#096B75",
+                    label=f"Discrete model · $f_s$ = {fs:g} Hz")
+    phase = np.angle(h)
+    if measured is None:
+        phase = np.unwrap(phase)
+    phase_ax.semilogx(w, np.rad2deg(phase), color="#096B75")
+    mag_ax.set_ylabel("Magnitude [dB]")
+    mag_ax.legend(frameon=False)
+    phase_ax.set_ylabel("Phase [deg]")
+    phase_ax.set_xlabel("Frequency [Hz]")
+    phase_ax.set_xlim(lower, upper)
+    for ax in (mag_ax, phase_ax):
+        ax.grid(True, which="major", color="#dce3e9")
+        ax.set_axisbelow(True)
+    fig.savefig(filename, dpi=220)
+    plt.close(fig)
+
+
+class Plant:
+    """Single-channel CALVA yaw dynamics in the fitted transfer function's units."""
+
+    def __init__(self, fs, *, f0_hz=0.802706, quality_factor=23.5323, dc_gain=-31996.8):
+        if not (np.isfinite([fs, f0_hz, quality_factor, dc_gain]).all()
+                and 0 < f0_hz < fs / 2 and quality_factor > 0 and dc_gain != 0):
+            raise ValueError("The yaw fit requires finite parameters, resonance below Nyquist, positive Q and nonzero gain")
+        self.fs = fs
+        omega0 = 2 * np.pi * f0_hz
+        self.zeros = np.array([])
+        self.poles = np.roots([1.0, omega0 / quality_factor, omega0**2])
+        # MATLAB myTF normalizes the pole pair to unit DC response before multiplying by dc_gain.
+        self.zpk_gain = dc_gain * omega0**2
+        self.sos = signal.zpk2sos(*signal.bilinear_zpk(self.zeros, self.poles, self.zpk_gain, fs=fs))
+        self.filter_state = np.zeros((len(self.sos), 2))
+
+    def propagate(self, coil_command, free_motion=0.0):
+        """Filter the command and add the free-motion disturbance at the plant output."""
+        command = np.asarray(coil_command, dtype=float)
+        if command.ndim > 1 or command.size == 0:
+            raise ValueError("The coil command must be a scalar or a nonempty one-dimensional series")
+        disturbance = np.broadcast_to(np.asarray(free_motion, dtype=float), command.shape)
+        response, self.filter_state = signal.sosfilt(
+            self.sos, np.atleast_1d(command), zi=self.filter_state,
+        )
+        return response[0] + disturbance.item() if command.ndim == 0 else response + disturbance
+
+    def plot_response(self, filename, magnitude_file=None, phase_file=None):
+        """Plot the fitted yaw model, optionally comparing it to the original VPM files."""
+        if (magnitude_file is None) != (phase_file is None):
+            raise ValueError("Supply both measured magnitude and phase files for a VPM comparison")
+
+        measured = None
+        if magnitude_file is not None:
+            frequency, magnitude = np.loadtxt(magnitude_file, ndmin=2, unpack=True)
+            phase_frequency, phase = np.loadtxt(phase_file, ndmin=2, unpack=True)
+            if not np.array_equal(frequency, phase_frequency):
+                raise ValueError("The VPM magnitude and phase frequency grids must match")
+            measured = (frequency, magnitude, phase)
+
+        sos_freq_resp(self.sos, self.fs, filename, measured=measured, frequency_range=(0.1, 30))
 
 def transfer_function(sos_sys, T, fs, T_fft=64, ylabel='Transfer function', filename=None):
 
