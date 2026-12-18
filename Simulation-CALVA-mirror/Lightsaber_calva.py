@@ -53,6 +53,65 @@ def plot_psd(timeseries, T_fft, fs, ylabel='Spectrum [Hz$^{-1/2}$]', filename=No
     plt.savefig(filename, dpi=300)
     plt.close()
 
+
+def generate_free_motion_from_asd(asd_file, fs, duration, seed=None):
+    """Read frequency [Hz] and one-sided ASD [V/sqrt(Hz)] and synthesize motion [V]."""
+    table = np.loadtxt(asd_file, ndmin=2)
+    if table.shape[1] != 2 or len(table) < 2 or not np.isfinite(table).all():
+        raise ValueError(f"{asd_file}: expected at least two rows of finite frequency and ASD pairs")
+    frequency, asd = table.T
+    if frequency[0] < 0 or np.any(np.diff(frequency) <= 0) or np.any(asd < 0):
+        raise ValueError(f"{asd_file}: frequencies must increase from a nonnegative value and ASD must be nonnegative")
+
+    sample_count = fs * duration
+    if fs <= 0 or sample_count < 2:
+        raise ValueError("The sampling frequency must be positive and the batch must have at least two samples")
+
+    fft_frequency = np.fft.rfftfreq(sample_count, d=1 / fs)
+    target_asd = np.interp(fft_frequency, frequency, asd, left=0.0, right=0.0)
+    rng = np.random.default_rng(seed)
+    # Match the one-sided PSD under NumPy's inverse FFT normalization.
+    scale = np.sqrt(fs * sample_count)
+    coefficients = 0.5 * scale * target_asd * (
+        rng.standard_normal(fft_frequency.size) + 1j * rng.standard_normal(fft_frequency.size)
+    )
+    coefficients[0] = 0.0
+    if sample_count % 2 == 0:
+        # The Nyquist bin is real and is counted once in a one-sided spectrum.
+        coefficients[-1] = scale * target_asd[-1] * rng.standard_normal()
+    free_motion = np.fft.irfft(coefficients, n=sample_count)
+    return free_motion, frequency, asd
+
+
+def plot_free_motion_asd(free_motion, frequency, asd, fs, fft_duration, output):
+    """Compare the synthesized readout-equivalent motion with the measured ASD."""
+    segment_samples = fs * fft_duration
+    if not 2 <= segment_samples <= len(free_motion):
+        raise ValueError("The Welch segment must contain at least two samples and fit inside the batch")
+
+    welch_frequency, psd = signal.welch(
+        free_motion, fs=fs, window="hann", nperseg=segment_samples,
+        noverlap=segment_samples // 2, scaling="density",
+    )
+    measured = (frequency > 0) & (frequency <= fs / 2)
+    if not np.any(measured):
+        raise ValueError("The measured ASD has no positive frequency bins below the simulation Nyquist limit")
+
+    fig, ax = plt.subplots(figsize=(10, 5.2), layout="constrained")
+    ax.loglog(frequency[measured], np.where(asd[measured] > 0, asd[measured], np.nan),
+              label="Measured mirror-motion ASD", color="#273950", linewidth=1.5)
+    ax.loglog(welch_frequency[1:], np.where(psd[1:] > 0, np.sqrt(psd[1:]), np.nan),
+              label="Synthesized time series · Welch ASD", color="#CB5C23", linewidth=1.1, alpha=0.85)
+    ax.set_xlim(frequency[measured][0], fs / 2)
+    ax.set_title("CALVA single-channel mirror motion · zero coil input")
+    ax.set_xlabel("Frequency [Hz]")
+    ax.set_ylabel(r"ASD [V/$\sqrt{\mathrm{Hz}}$]")
+    ax.grid(which="major", color="#dce3e9")
+    ax.legend(frameon=False)
+    fig.savefig(output, dpi=220)
+    plt.close(fig)
+
+
 def sos_freq_resp(sos_sys, fs, filename=None):
     w, h = signal.sosfreqz(sos_sys, worN = 100000, fs = fs)
     plt.figure()

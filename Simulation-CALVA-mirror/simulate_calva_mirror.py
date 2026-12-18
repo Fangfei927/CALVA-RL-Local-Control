@@ -2,6 +2,7 @@
 
 import json
 import time
+from pathlib import Path
 
 from absl import app
 from absl import flags
@@ -13,7 +14,9 @@ from Lightsaber_calva import (
     Postprocessing,
     Sensors,
     closed_loop_run,
+    generate_free_motion_from_asd,
     open_loop_run,
+    plot_free_motion_asd,
 )
 
 flags.DEFINE_integer('fs', 256, 'Sampling frequency [Hz]')
@@ -40,6 +43,8 @@ flags.DEFINE_float('scale_OSEM_P', 1, 'Parameter to scale damping loop noise OSE
 flags.DEFINE_float('scale_RIN', 1, 'Parameter to scale relative input power fluctations')
 
 flags.DEFINE_string('plot_dir', 'sos_plots', 'Directory to save plots in.')
+flags.DEFINE_string('mirror_motion_asd', None, 'Two-column ASD file for the single-channel zero-drive test.')
+flags.DEFINE_integer('noise_seed', 42, 'Random seed for the single-channel mirror-motion test.')
 
 FLAGS = flags.FLAGS
 
@@ -47,6 +52,17 @@ def main(argv):
     del argv  # Unused.
 
     plot_dir = FLAGS.plot_dir
+
+    if FLAGS.mirror_motion_asd:
+        # With zero coil input, the plant output is the free-motion disturbance.
+        free_motion, frequency, asd = generate_free_motion_from_asd(
+            FLAGS.mirror_motion_asd, FLAGS.fs, FLAGS.T_batch, seed=FLAGS.noise_seed,
+        )
+        output = Path(plot_dir) / "mirror_motion_asd_comparison.png"
+        output.parent.mkdir(parents=True, exist_ok=True)
+        plot_free_motion_asd(free_motion, frequency, asd, FLAGS.fs, FLAGS.T_fft, output)
+        print(f"Generated {len(free_motion):,} free-motion samples. Saved {output.resolve()}")
+        return
 
     data = {'sampling_frequency': FLAGS.fs, 'duration_batch': FLAGS.T_batch, 'duration_fft': FLAGS.T_fft}
     physics = {'P': FLAGS.P, 'L': FLAGS.L, 'R_ITM': FLAGS.R_ITM, 'R_ETM': FLAGS.R_ETM, 't_ITM': FLAGS.t_ITM}
