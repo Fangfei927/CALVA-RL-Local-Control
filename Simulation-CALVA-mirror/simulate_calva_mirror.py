@@ -1,4 +1,4 @@
-"""Plot the CALVA yaw plant response and run zero-drive ASD comparisons."""
+"""Plot CALVA yaw plant and controller responses and run zero-drive ASD comparisons."""
 
 from pathlib import Path
 
@@ -6,7 +6,7 @@ from absl import app, flags
 import numpy as np
 
 from Lightsaber_calva import (
-    Plant, Sensors, generate_free_motion_from_asd, plot_asd_comparison, plot_free_motion_asd, read_asd,
+    Controller, Plant, Sensors, generate_free_motion_from_asd, plot_asd_comparison, plot_free_motion_asd, read_asd,
 )
 
 
@@ -14,6 +14,7 @@ flags.DEFINE_string('mirror_motion_asd', None, 'Path to the two-column mirror-mo
 flags.DEFINE_string('dark_noise_asd', None, 'Path to the measured laser-off dark-noise ASD.')
 flags.DEFINE_string('measured_readout_asd', None, 'Path to the measured laser-on readout ASD.')
 flags.DEFINE_bool('yaw_bode', False, 'Plot the fitted CALVA yaw mechanical transfer function.')
+flags.DEFINE_bool('controller_bode', False, 'Plot the CALVA yaw ACL local-control filter.')
 flags.DEFINE_string('tf_magnitude', None, 'Optional VPM file of frequency and linear magnitude.')
 flags.DEFINE_string('tf_phase', None, 'Optional VPM file of frequency and phase in radians.')
 flags.DEFINE_integer('fs', 256, 'Simulation sampling frequency [Hz].')
@@ -31,16 +32,24 @@ def main(argv):
     readout_test = bool(FLAGS.dark_noise_asd or FLAGS.measured_readout_asd)
     if readout_test and not (FLAGS.mirror_motion_asd and FLAGS.dark_noise_asd and FLAGS.measured_readout_asd):
         raise app.UsageError('The readout test requires --mirror_motion_asd, --dark_noise_asd and --measured_readout_asd.')
-    if not FLAGS.yaw_bode and not FLAGS.mirror_motion_asd:
-        raise app.UsageError('Choose --yaw_bode, --mirror_motion_asd, or both.')
+    if not (FLAGS.yaw_bode or FLAGS.controller_bode or FLAGS.mirror_motion_asd):
+        raise app.UsageError('Choose at least one of --yaw_bode, --controller_bode and --mirror_motion_asd.')
     if bool(FLAGS.tf_magnitude) != bool(FLAGS.tf_phase) or (
         (FLAGS.tf_magnitude or FLAGS.tf_phase) and not FLAGS.yaw_bode
     ):
         raise app.UsageError('For a VPM comparison, use --yaw_bode with both --tf_magnitude and --tf_phase.')
 
-    plant = Plant(FLAGS.fs)
     plot_dir = Path(FLAGS.plot_dir)
     plot_dir.mkdir(parents=True, exist_ok=True)
+    if FLAGS.controller_bode:
+        controller = Controller(FLAGS.fs)
+        output = plot_dir / 'calva_yaw_controller_bode.png'
+        controller.plot_response(output)
+        print(f'Saved yaw controller response to {output.resolve()}')
+    if not (FLAGS.yaw_bode or FLAGS.mirror_motion_asd):
+        return
+
+    plant = Plant(FLAGS.fs)
     if FLAGS.yaw_bode:
         output = plot_dir / 'calva_yaw_plant_bode.png'
         plant.plot_response(output, FLAGS.tf_magnitude, FLAGS.tf_phase)

@@ -117,7 +117,7 @@ def plot_asd_comparison(timeseries, frequency, asd, fs, fft_duration, output, *,
     plt.close(fig)
 
 
-def sos_freq_resp(sos_sys, fs, filename=None, *, measured=None, frequency_range=(0.1, 100)):
+def sos_freq_resp(sos_sys, fs, filename=None, *, measured=None, frequency_range=(0.1, 100), title=None):
     """Plot an SOS response and optionally overlay (Hz, linear magnitude, phase in radians)."""
     lower, upper = frequency_range
     upper = min(upper, np.nextafter(fs / 2, 0))
@@ -126,6 +126,8 @@ def sos_freq_resp(sos_sys, fs, filename=None, *, measured=None, frequency_range=
 
     w, h = signal.sosfreqz(sos_sys, worN=np.geomspace(lower, upper, 4096), fs=fs)
     fig, (mag_ax, phase_ax) = plt.subplots(2, 1, figsize=(9, 6), sharex=True, layout="constrained")
+    if title is not None:
+        fig.suptitle(title)
     if measured is not None:
         frequency, magnitude, phase = measured
         keep = (frequency >= lower) & (frequency <= upper) & (magnitude > 0)
@@ -206,6 +208,47 @@ class Sensors:
         if motion.shape != self.readout_noise.shape:
             raise ValueError("Plant output and readout noise must have the same one-dimensional batch shape")
         return motion + self.readout_noise
+
+
+class Controller:
+    """Steady-state ACL filter flt_LC_M3_ly_Damping_Angles for CALVA yaw."""
+
+    def __init__(self, fs, *, prewarp=True):
+        zero_hz = 3.0
+        pole_hz = 30.0
+        pole_q = 0.7
+        self.gain_frequency_hz = 10.0
+        self.reference_gain = 9.5e-6
+        if not np.isfinite(fs) or fs <= 2 * pole_hz:
+            raise ValueError("The controller's 30 Hz pole frequency must be below Nyquist")
+        self.fs = fs
+
+        frequencies = np.array([zero_hz, pole_hz])
+        if prewarp:
+            omega_z, omega_p = 2 * fs * np.tan(np.pi * frequencies / fs)
+        else:
+            omega_z, omega_p = 2 * np.pi * frequencies
+        zeros = [-omega_z]
+        poles = np.roots([1.0, omega_p / pole_q, omega_p**2])
+        unit_dc_gain = omega_p**2 / omega_z
+        z, p, k = signal.bilinear_zpk(zeros, poles, unit_dc_gain, fs=fs)
+        # ACL_FILTER_SET specifies the magnitude at a reference frequency.
+        _, response = signal.freqz_zpk(z, p, k, worN=[self.gain_frequency_hz], fs=fs)
+        self.sos = signal.zpk2sos(z, p, k * self.reference_gain / abs(response[0]))
+        self.filter_state = np.zeros((len(self.sos), 2))
+
+    def sample_feedback(self, readout):
+        """Return the raw ACL filter output, carrying the state between calls."""
+        readout = np.asarray(readout, dtype=float)
+        if readout.ndim > 1 or readout.size == 0:
+            raise ValueError("Yaw readout must be a scalar or a nonempty one-dimensional series")
+        output, self.filter_state = signal.sosfilt(
+            self.sos, np.atleast_1d(readout), zi=self.filter_state,
+        )
+        return output[0] if readout.ndim == 0 else output
+
+    def plot_response(self, filename):
+        sos_freq_resp(self.sos, self.fs, filename, title="CALVA yaw · ACL damping filter")
 
 
 def transfer_function(sos_sys, T, fs, T_fft=64, ylabel='Transfer function', filename=None):
