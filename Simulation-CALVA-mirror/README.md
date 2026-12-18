@@ -8,4 +8,4 @@ response and noise spectra.
 
 - `Lightsaber_calva.py`: CALVA simulator adapted from `classical/Lightsaber.py`.
 - `simulate_calva_mirror.py`: Simulation runner adapted from `classical/simulate.py`.
-- `noise_inputs/`: Measured mirror-motion and readout-noise spectram.
+- `noise_inputs`: Measured mirror-motion and readout-noise spectram.
