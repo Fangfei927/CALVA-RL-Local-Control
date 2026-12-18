@@ -1,14 +1,18 @@
-"""Plot the CALVA yaw plant response and run the zero-drive free-motion test."""
+"""Plot the CALVA yaw plant response and run zero-drive ASD comparisons."""
 
 from pathlib import Path
 
 from absl import app, flags
 import numpy as np
 
-from Lightsaber_calva import Plant, generate_free_motion_from_asd, plot_free_motion_asd
+from Lightsaber_calva import (
+    Plant, Sensors, generate_free_motion_from_asd, plot_asd_comparison, plot_free_motion_asd, read_asd,
+)
 
 
 flags.DEFINE_string('mirror_motion_asd', None, 'Path to the two-column mirror-motion ASD, e.g. Mirror_motion_01.')
+flags.DEFINE_string('dark_noise_asd', None, 'Path to the measured laser-off dark-noise ASD.')
+flags.DEFINE_string('measured_readout_asd', None, 'Path to the measured laser-on readout ASD.')
 flags.DEFINE_bool('yaw_bode', False, 'Plot the fitted CALVA yaw mechanical transfer function.')
 flags.DEFINE_string('tf_magnitude', None, 'Optional VPM file of frequency and linear magnitude.')
 flags.DEFINE_string('tf_phase', None, 'Optional VPM file of frequency and phase in radians.')
@@ -24,6 +28,9 @@ FLAGS = flags.FLAGS
 def main(argv):
     del argv
 
+    readout_test = bool(FLAGS.dark_noise_asd or FLAGS.measured_readout_asd)
+    if readout_test and not (FLAGS.mirror_motion_asd and FLAGS.dark_noise_asd and FLAGS.measured_readout_asd):
+        raise app.UsageError('The readout test requires --mirror_motion_asd, --dark_noise_asd and --measured_readout_asd.')
     if not FLAGS.yaw_bode and not FLAGS.mirror_motion_asd:
         raise app.UsageError('Choose --yaw_bode, --mirror_motion_asd, or both.')
     if bool(FLAGS.tf_magnitude) != bool(FLAGS.tf_phase) or (
@@ -41,13 +48,28 @@ def main(argv):
     if not FLAGS.mirror_motion_asd:
         return
 
+    motion_seed = FLAGS.noise_seed
+    if readout_test:
+        motion_seed, dark_seed = np.random.SeedSequence(FLAGS.noise_seed).spawn(2)
     free_motion, frequency, asd = generate_free_motion_from_asd(
-        FLAGS.mirror_motion_asd, FLAGS.fs, FLAGS.T_batch, seed=FLAGS.noise_seed,
+        FLAGS.mirror_motion_asd, FLAGS.fs, FLAGS.T_batch, seed=motion_seed,
     )
     plant_output = plant.propagate(np.zeros_like(free_motion), free_motion)
-    output = plot_dir / 'mirror_motion_asd_comparison.png'
-    plot_free_motion_asd(plant_output, frequency, asd, FLAGS.fs, FLAGS.T_fft, output)
-    print(f'Generated {len(free_motion):,} free-motion samples. Saved {output.resolve()}')
+    if readout_test:
+        sensors = Sensors(FLAGS.dark_noise_asd, FLAGS.fs, FLAGS.T_batch, seed=dark_seed)
+        readout = sensors.sample_readout(plant_output)
+        measured_frequency, measured_asd = read_asd(FLAGS.measured_readout_asd)
+        output = plot_dir / 'calva_readout_asd_comparison.png'
+        plot_asd_comparison(
+            readout, measured_frequency, measured_asd, FLAGS.fs, FLAGS.T_fft, output,
+            title="CALVA readout · zero coil input",
+            measured_label="Measured laser-on readout ASD",
+            simulated_label="Simulated readout · Welch ASD",
+        )
+    else:
+        output = plot_dir / 'mirror_motion_asd_comparison.png'
+        plot_free_motion_asd(plant_output, frequency, asd, FLAGS.fs, FLAGS.T_fft, output)
+    print(f'Generated {len(plant_output):,} samples. Saved {output.resolve()}')
 
 
 if __name__ == '__main__':

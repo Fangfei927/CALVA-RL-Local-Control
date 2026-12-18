@@ -40,15 +40,20 @@ def plot_psd(timeseries, T_fft, fs, ylabel='Spectrum [Hz$^{-1/2}$]', filename=No
     plt.close()
 
 
-def generate_free_motion_from_asd(asd_file, fs, duration, seed=None):
-    """Read frequency [Hz] and one-sided ASD [V/sqrt(Hz)] and synthesize motion [V]."""
+def read_asd(asd_file):
+    """Read a two-column spectrum of frequency [Hz] and one-sided ASD [V/sqrt(Hz)]."""
     table = np.loadtxt(asd_file, ndmin=2)
     if table.shape[1] != 2 or len(table) < 2 or not np.isfinite(table).all():
         raise ValueError(f"{asd_file}: expected at least two rows of finite frequency and ASD pairs")
     frequency, asd = table.T
     if frequency[0] < 0 or np.any(np.diff(frequency) <= 0) or np.any(asd < 0):
         raise ValueError(f"{asd_file}: frequencies must increase from a nonnegative value and ASD must be nonnegative")
+    return frequency, asd
 
+
+def generate_noise_from_asd(asd_file, fs, duration, seed=None):
+    """Generate a zero-mean noise time series [V] from a one-sided ASD."""
+    frequency, asd = read_asd(asd_file)
     sample_count = fs * duration
     if fs <= 0 or sample_count < 2:
         raise ValueError("The sampling frequency must be positive and the batch must have at least two samples")
@@ -65,18 +70,32 @@ def generate_free_motion_from_asd(asd_file, fs, duration, seed=None):
     if sample_count % 2 == 0:
         # The Nyquist bin is real and is counted once in a one-sided spectrum.
         coefficients[-1] = scale * target_asd[-1] * rng.standard_normal()
-    free_motion = np.fft.irfft(coefficients, n=sample_count)
-    return free_motion, frequency, asd
+    noise = np.fft.irfft(coefficients, n=sample_count)
+    return noise, frequency, asd
+
+
+generate_free_motion_from_asd = generate_noise_from_asd
 
 
 def plot_free_motion_asd(free_motion, frequency, asd, fs, fft_duration, output):
     """Compare the synthesized readout-equivalent motion with the measured ASD."""
+    plot_asd_comparison(
+        free_motion, frequency, asd, fs, fft_duration, output,
+        title="CALVA single-channel mirror motion · zero coil input",
+        measured_label="Measured mirror-motion ASD",
+        simulated_label="Synthesized time series · Welch ASD",
+    )
+
+
+def plot_asd_comparison(timeseries, frequency, asd, fs, fft_duration, output, *,
+                        title, measured_label, simulated_label):
+    """Compare the Welch ASD of a time series with a measured ASD."""
     segment_samples = fs * fft_duration
-    if not 2 <= segment_samples <= len(free_motion):
+    if not 2 <= segment_samples <= len(timeseries):
         raise ValueError("The Welch segment must contain at least two samples and fit inside the batch")
 
     welch_frequency, psd = signal.welch(
-        free_motion, fs=fs, window="hann", nperseg=segment_samples,
+        timeseries, fs=fs, window="hann", nperseg=segment_samples,
         noverlap=segment_samples // 2, scaling="density",
     )
     measured = (frequency > 0) & (frequency <= fs / 2)
@@ -85,11 +104,11 @@ def plot_free_motion_asd(free_motion, frequency, asd, fs, fft_duration, output):
 
     fig, ax = plt.subplots(figsize=(10, 5.2), layout="constrained")
     ax.loglog(frequency[measured], np.where(asd[measured] > 0, asd[measured], np.nan),
-              label="Measured mirror-motion ASD", color="#273950", linewidth=1.5)
+              label=measured_label, color="#273950", linewidth=1.5)
     ax.loglog(welch_frequency[1:], np.where(psd[1:] > 0, np.sqrt(psd[1:]), np.nan),
-              label="Synthesized time series · Welch ASD", color="#CB5C23", linewidth=1.1, alpha=0.85)
+              label=simulated_label, color="#CB5C23", linewidth=1.1, alpha=0.85)
     ax.set_xlim(frequency[measured][0], fs / 2)
-    ax.set_title("CALVA single-channel mirror motion · zero coil input")
+    ax.set_title(title)
     ax.set_xlabel("Frequency [Hz]")
     ax.set_ylabel(r"ASD [V/$\sqrt{\mathrm{Hz}}$]")
     ax.grid(which="major", color="#dce3e9")
@@ -174,6 +193,20 @@ class Plant:
             measured = (frequency, magnitude, phase)
 
         sos_freq_resp(self.sos, self.fs, filename, measured=measured, frequency_range=(0.1, 30))
+
+
+class Sensors:
+    """Add independent dark noise to one batch of readout-equivalent plant output."""
+
+    def __init__(self, dark_asd_file, fs, duration, seed=None):
+        self.readout_noise, _, _ = generate_noise_from_asd(dark_asd_file, fs, duration, seed=seed)
+
+    def sample_readout(self, plant_output):
+        motion = np.asarray(plant_output, dtype=float)
+        if motion.shape != self.readout_noise.shape:
+            raise ValueError("Plant output and readout noise must have the same one-dimensional batch shape")
+        return motion + self.readout_noise
+
 
 def transfer_function(sos_sys, T, fs, T_fft=64, ylabel='Transfer function', filename=None):
 
